@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Strangerly — Meet strangers. Make connections.</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main class="shell">
+  <header><div class="brandmark">✦</div><div><b>Strangerly</b><small>Meet strangers. Make connections.</small></div><span class="online"><i></i> Live</span></header>
+  <section id="home" class="panel">
+    <p class="eyebrow">MEET SOMEONE NEW</p>
+    <h1>Talk to one<br><em>random stranger.</em></h1>
+    <p class="sub">No profile. No pressure. Just a conversation.</p>
+    <label for="country">Who would you like to meet?</label>
+    <select id="country"><option value="BD">Only Bangladesh</option><option value="WORLD">Worldwide</option></select>
+    <button id="start" class="primary">Start chatting <span>→</span></button>
+    <p class="privacy">🔒 You are anonymous. Your name and profile are not shared.</p>
+  </section>
+  <section id="chat" class="panel chat-panel hidden">
+    <div class="chathead"><div class="avatar">●</div><div><b id="status">Finding a stranger…</b><small id="hint">Please wait</small></div><button id="report" class="light">Report</button></div>
+    <div id="messages" class="messages"><div class="notice">You are anonymous. Be respectful and never share private information.</div></div>
+    <div class="composer"><input id="message" maxlength="1000" placeholder="Type a message…" autocomplete="off"><button id="send" class="send">➤</button></div>
+    <button id="next" class="next">Next stranger →</button>
+  </section>
+  <footer>Chat safely · Do not share passwords, financial details, or personal information.</footer>
+</main>
+<script src="/socket.io/socket.io.js"></script><script src="/app.js"></script>
+</body></html>
