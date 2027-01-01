@@ -1,33 +1,56 @@
+
 const express = require("express");
 const http = require("http");
 const path = require("path");
+const { randomUUID } = require("crypto");
 const { Server } = require("socket.io");
 
 const app = express();
 const server = http.createServer(app);
-const io = new Server(server, {
-  cors: { origin: "*" }
-});
+const io = new Server(server, { cors: { origin: "*" } });
 
 const PORT = process.env.PORT || 3000;
 
-// Serve website files from repository root
-app.get("/", (req, res) => {
-  res.sendFile(path.join(__dirname, "index.html"));
-});
-
-app.get("/style.css", (req, res) => {
-  res.sendFile(path.join(__dirname, "style.css"));
-});
-
-app.get("/app.js", (req, res) => {
-  res.sendFile(path.join(__dirname, "app.js"));
-});
+app.get("/", (req, res) =>
+  res.sendFile(path.join(__dirname, "index.html"))
+);
+app.get("/style.css", (req, res) =>
+  res.sendFile(path.join(__dirname, "style.css"))
+);
+app.get("/app.js", (req, res) =>
+  res.sendFile(path.join(__dirname, "app.js"))
+);
+app.get("/health", (req, res) => res.json({ ok: true }));
 
 const waiting = new Map();
 const peers = new Map();
-const reports = [];
 const blocked = new Map();
+const messageOwners = new Map();
+const reports = [];
+
+// Basic word filter. Add more words here when needed.
+const badWords = [
+  "fuck", "shit", "bitch", "asshole", "bastard",
+  "idiot", "motherfucker"
+];
+
+function filterText(text) {
+  let result = String(text || "").slice(0, 1000);
+
+  for (const word of badWords) {
+    const pattern = new RegExp(
+      `\\b${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`,
+      "gi"
+    );
+    result = result.replace(pattern, "***");
+  }
+
+  return result;
+}
+
+function onlineCount() {
+  io.emit("online-count", io.engine.clientsCount);
+}
 
 function removeFromQueue(socket) {
   for (const [country, ids] of waiting) {
@@ -37,12 +60,21 @@ function removeFromQueue(socket) {
   }
 }
 
+function clearMessagesFor(id) {
+  for (const [messageId, ownerId] of messageOwners) {
+    if (ownerId === id) messageOwners.delete(messageId);
+  }
+}
+
 function unpair(id, reason = "Stranger left the chat.") {
   const otherId = peers.get(id);
   if (!otherId) return;
 
   peers.delete(id);
   peers.delete(otherId);
+
+  clearMessagesFor(id);
+  clearMessagesFor(otherId);
 
   const other = io.sockets.sockets.get(otherId);
   if (other) other.emit("partner-left", reason);
@@ -71,10 +103,8 @@ function pair(socket, country) {
       ) {
         const clean = (waiting.get(wantedCountry) || [])
           .filter(x => x !== id);
-
         if (clean.length) waiting.set(wantedCountry, clean);
         else waiting.delete(wantedCountry);
-
         continue;
       }
 
@@ -85,10 +115,8 @@ function pair(socket, country) {
     if (candidate) {
       const clean = (waiting.get(wantedCountry) || [])
         .filter(x => x !== candidate.id);
-
       if (clean.length) waiting.set(wantedCountry, clean);
       else waiting.delete(wantedCountry);
-
       break;
     }
   }
@@ -96,7 +124,6 @@ function pair(socket, country) {
   if (candidate) {
     peers.set(socket.id, candidate.id);
     peers.set(candidate.id, socket.id);
-
     socket.emit("matched");
     candidate.emit("matched");
   } else {
@@ -107,6 +134,8 @@ function pair(socket, country) {
 }
 
 io.on("connection", socket => {
+  onlineCount();
+
   socket.on("find-stranger", country => {
     unpair(socket.id);
     pair(socket, country === "BD" ? "BD" : "WORLD");
@@ -115,12 +144,42 @@ io.on("connection", socket => {
   socket.on("message", raw => {
     const otherId = peers.get(socket.id);
     const other = otherId && io.sockets.sockets.get(otherId);
+    const text = filterText(String(raw || "").trim());
 
-    const message = String(raw || "").trim().slice(0, 1000);
+    if (!other || !text) return;
 
-    if (other && message) {
-      other.emit("message", { text: message });
-    }
+    const id = randomUUID();
+    messageOwners.set(id, socket.id);
+
+    socket.emit("message-sent", { id, text });
+    other.emit("message", { id, text });
+  });
+
+  socket.on("edit-message", data => {
+    if (!data || typeof data.id !== "string") return;
+    if (messageOwners.get(data.id) !== socket.id) return;
+
+    const otherId = peers.get(socket.id);
+    const other = otherId && io.sockets.sockets.get(otherId);
+    const text = filterText(String(data.text || "").trim());
+
+    if (!other || !text) return;
+
+    socket.emit("message-edited", { id: data.id, text });
+    other.emit("message-edited", { id: data.id, text });
+  });
+
+  socket.on("delete-message", id => {
+    if (typeof id !== "string") return;
+    if (messageOwners.get(id) !== socket.id) return;
+
+    const otherId = peers.get(socket.id);
+    const other = otherId && io.sockets.sockets.get(otherId);
+    if (!other) return;
+
+    messageOwners.delete(id);
+    socket.emit("message-deleted", id);
+    other.emit("message-deleted", id);
   });
 
   socket.on("next", country => {
@@ -136,7 +195,6 @@ io.on("connection", socket => {
       reason: String(reason || "Other").slice(0, 120),
       at: new Date().toISOString()
     });
-
     socket.emit("report-received");
   });
 
@@ -147,9 +205,8 @@ io.on("connection", socket => {
       if (!blocked.has(socket.id)) {
         blocked.set(socket.id, new Set());
       }
-
       blocked.get(socket.id).add(otherId);
-      unpair(socket.id, "This chat was ended.");
+      unpair(socket.id, "This chat was ended because the user was blocked.");
     }
 
     socket.emit("blocked");
@@ -159,13 +216,11 @@ io.on("connection", socket => {
     removeFromQueue(socket);
     unpair(socket.id);
     blocked.delete(socket.id);
+    clearMessagesFor(socket.id);
+    onlineCount();
   });
 });
 
-app.get("/health", (req, res) => {
-  res.json({ ok: true });
-});
-
 server.listen(PORT, () => {
-  console.log(`Random chat running on port ${PORT}`);
+  console.log(`Strangerly running on port ${PORT}`);
 });
