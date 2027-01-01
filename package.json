@@ -1,0 +1,9 @@
+{
+  "name": "anonymous-random-chat",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Anonymous real-time random text chat starter",
+  "main": "server.js",
+  "scripts": {"start": "node server.js"},
+  "dependencies": {"express": "^4.21.2", "socket.io": "^4.8.1"}
+}
